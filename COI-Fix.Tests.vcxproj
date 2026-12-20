@@ -54,7 +54,10 @@
   <ItemGroup>
     <ClCompile Include="tests\test.cpp" />
     <ClCompile Include="src\skip_intro.cpp" />
+    <ClCompile Include="src\unlock_resolution.cpp" />
+    <ClInclude Include="src\game.h" />
     <ClInclude Include="src\skip_intro.h" />
+    <ClInclude Include="src\unlock_resolution.h" />
     <ProjectReference Include="COI-Fix.vcxproj">
       <Project>{F741957A-ACC9-4B84-81E7-071A40BDF490}</Project>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>

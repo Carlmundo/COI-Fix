@@ -1,4 +1,5 @@
 #include "skip_intro.h"
+#include "unlock_resolution.h"
 
 #include <xinput.h>
 #include <cwchar>
@@ -23,20 +24,14 @@ int firstGamepad() {
     return -1;
 }
 
-void loadFix() {
-    wchar_t path[MAX_PATH];
+bool getConfigPath(wchar_t (&path)[MAX_PATH]) {
     const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
     if (!length || length >= MAX_PATH)
-        return;
+        return false;
     wchar_t* name = std::wcsrchr(path, L'\\');
     if (!name || _wcsicmp(name + 1, L"COI.exe") != 0)
-        return;
-    wcscpy_s(name + 1, MAX_PATH - (name + 1 - path), L"fix.ini");
-    if (coi::skipIntroEnabled(path)) {
-        auto* image = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
-        if (!coi::applySkipIntro(image, firstGamepad()))
-            OutputDebugStringW(L"COI-Fix: SkipIntro could not be applied to this executable.\n");
-    }
+        return false;
+    return wcscpy_s(name + 1, MAX_PATH - (name + 1 - path), L"fix.ini") == 0;
 }
 
 CreateInput initialize() {
@@ -51,11 +46,28 @@ CreateInput initialize() {
         return nullptr;
     const auto create = reinterpret_cast<CreateInput>(
         GetProcAddress(systemInput, "DirectInput8Create"));
-    if (create)
-        loadFix();
+    if (create && getConfigPath(path) && coi::skipIntroEnabled(path)) {
+        auto* image = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+        if (!coi::applySkipIntro(image, firstGamepad()))
+            OutputDebugStringW(L"COI-Fix: SkipIntro could not be applied to this executable.\n");
+    }
     return create;
 }
 } // namespace
+
+// COI enumerates display modes before its first DirectInput8Create call.
+// Only the resolution limits need to change this early.
+BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        wchar_t path[MAX_PATH];
+        if (getConfigPath(path) && coi::unlockResolutionEnabled(path)) {
+            auto* image = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+            if (!coi::applyUnlockResolution(image))
+                OutputDebugStringW(L"COI-Fix: UnlockResolution could not be applied to this executable.\n");
+        }
+    }
+    return TRUE;
+}
 
 // The game imports just this function and calls it before opening the
 // front end. Initialize once here, outside the DLL loader lock.

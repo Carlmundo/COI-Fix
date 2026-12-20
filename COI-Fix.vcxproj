@@ -51,7 +51,10 @@
   <ItemGroup>
     <ClCompile Include="src\dinput8.cpp" />
     <ClCompile Include="src\skip_intro.cpp" />
+    <ClCompile Include="src\unlock_resolution.cpp" />
+    <ClInclude Include="src\game.h" />
     <ClInclude Include="src\skip_intro.h" />
+    <ClInclude Include="src\unlock_resolution.h" />
     <None Include="src\dinput8.def" />
     <CopyFileToFolders Include="fix.ini">
       <DestinationFolders>$(OutDir)</DestinationFolders>

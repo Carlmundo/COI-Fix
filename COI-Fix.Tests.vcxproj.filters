@@ -10,7 +10,16 @@
     <ClCompile Include="src\skip_intro.cpp">
       <Filter>Mod Sources</Filter>
     </ClCompile>
+    <ClCompile Include="src\unlock_resolution.cpp">
+      <Filter>Mod Sources</Filter>
+    </ClCompile>
+    <ClInclude Include="src\game.h">
+      <Filter>Mod Sources</Filter>
+    </ClInclude>
     <ClInclude Include="src\skip_intro.h">
+      <Filter>Mod Sources</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unlock_resolution.h">
       <Filter>Mod Sources</Filter>
     </ClInclude>
   </ItemGroup>

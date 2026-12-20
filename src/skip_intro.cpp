@@ -1,4 +1,5 @@
 #include "skip_intro.h"
+#include "game.h"
 
 #include <cstring>
 #include <iterator>
@@ -62,13 +63,6 @@ bool patchOpeningSequence(BYTE* image, int gamepad) {
 } // namespace
 
 bool applySkipIntro(BYTE* image, int gamepad) {
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(image + dos->e_lfanew);
-    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-        nt->FileHeader.TimeDateStamp != 0x5246FA94 ||
-        nt->OptionalHeader.SizeOfImage != 0x6E1000 ||
-        nt->OptionalHeader.AddressOfEntryPoint != 0x28FC80)
-        return false;
-    return patchOpeningSequence(image, gamepad);
+    return isSupportedGame(image) && patchOpeningSequence(image, gamepad);
 }
 } // namespace coi
