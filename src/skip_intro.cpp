@@ -1,22 +1,13 @@
 #include "skip_intro.h"
 #include "game.h"
+#include "patch.h"
 
-#include <cstring>
-#include <iterator>
 #include <string_view>
 
 namespace coi {
-namespace {
 using namespace std::literals;
 
-struct Edit {
-    DWORD rva;
-    std::string_view original;
-    std::string_view replacement;
-};
-
-// OpeningSequenceComponent::Update, Steam build 326337 (32-bit).
-bool patchOpeningSequence(BYTE* image, int gamepad) {
+bool applySkipIntro(BYTE* image, int gamepad) {
     // A real Start press still goes through the game's device selection.
     // On idle input the keyboard path already selects player zero. For a
     // pad, keep the default pad prompts and supply its slot in the space
@@ -41,28 +32,6 @@ bool patchOpeningSequence(BYTE* image, int gamepad) {
         {0x13C9FB, "\xC7\x46\x3C\x1E\x00\x00\x00"sv, "\xC7\x46\x3C\x06\x00\x00\x00"sv},
     };
 
-    // Validate the entire change before writing. All sites are in .text
-    // and contain no addresses that the Windows loader relocates.
-    for (const auto& edit : edits) {
-        if (std::memcmp(image + edit.rva, edit.original.data(), edit.original.size()) != 0)
-            return false;
-    }
-
-    BYTE* start = image + edits[0].rva;
-    const auto& last = edits[std::size(edits) - 1];
-    const SIZE_T length = last.rva + last.original.size() - edits[0].rva;
-    DWORD previous;
-    if (!VirtualProtect(start, length, PAGE_EXECUTE_READWRITE, &previous))
-        return false;
-    for (const auto& edit : edits)
-        std::memcpy(image + edit.rva, edit.replacement.data(), edit.replacement.size());
-    DWORD unused;
-    const BOOL restored = VirtualProtect(start, length, previous, &unused);
-    return FlushInstructionCache(GetCurrentProcess(), start, length) && restored;
-}
-} // namespace
-
-bool applySkipIntro(BYTE* image, int gamepad) {
-    return isSupportedGame(image) && patchOpeningSequence(image, gamepad);
+    return isSupportedGame(image) && patchCode(image, edits);
 }
 } // namespace coi

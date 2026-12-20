@@ -7,13 +7,22 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="tests\test.cpp" />
+    <ClCompile Include="src\e3_demo.cpp">
+      <Filter>Mod Sources</Filter>
+    </ClCompile>
     <ClCompile Include="src\skip_intro.cpp">
       <Filter>Mod Sources</Filter>
     </ClCompile>
     <ClCompile Include="src\unlock_resolution.cpp">
       <Filter>Mod Sources</Filter>
     </ClCompile>
+    <ClInclude Include="src\e3_demo.h">
+      <Filter>Mod Sources</Filter>
+    </ClInclude>
     <ClInclude Include="src\game.h">
+      <Filter>Mod Sources</Filter>
+    </ClInclude>
+    <ClInclude Include="src\patch.h">
       <Filter>Mod Sources</Filter>
     </ClInclude>
     <ClInclude Include="src\skip_intro.h">

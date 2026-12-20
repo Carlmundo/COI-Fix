@@ -1,3 +1,4 @@
+#include "e3_demo.h"
 #include "skip_intro.h"
 #include "unlock_resolution.h"
 
@@ -46,23 +47,29 @@ CreateInput initialize() {
         return nullptr;
     const auto create = reinterpret_cast<CreateInput>(
         GetProcAddress(systemInput, "DirectInput8Create"));
-    if (create && getConfigPath(path) && coi::skipIntroEnabled(path)) {
+    if (create && getConfigPath(path)) {
         auto* image = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
-        if (!coi::applySkipIntro(image, firstGamepad()))
+        // Keep the demo's own Start prompt, including on manual demo launches.
+        if (coi::skipIntroEnabled(path) && !coi::isE3Demo(image) &&
+            !coi::applySkipIntro(image, firstGamepad())) {
             OutputDebugStringW(L"COI-Fix: SkipIntro could not be applied to this executable.\n");
+        }
     }
     return create;
 }
 } // namespace
 
-// COI enumerates display modes before its first DirectInput8Create call.
-// Only the resolution limits need to change this early.
+// COI parses launch options and enumerates display modes before its first
+// DirectInput8Create call.
 BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         wchar_t path[MAX_PATH];
-        if (getConfigPath(path) && coi::unlockResolutionEnabled(path)) {
+        if (getConfigPath(path)) {
             auto* image = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
-            if (!coi::applyUnlockResolution(image))
+            const auto demo = coi::e3DemoMode(path);
+            if (demo != coi::E3Demo::Off && !coi::applyE3Demo(image, GetCommandLineA(), demo))
+                OutputDebugStringW(L"COI-Fix: E3Demo could not be applied to this executable.\n");
+            if (coi::unlockResolutionEnabled(path) && !coi::applyUnlockResolution(image))
                 OutputDebugStringW(L"COI-Fix: UnlockResolution could not be applied to this executable.\n");
         }
     }

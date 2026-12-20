@@ -3,6 +3,8 @@
 #undef NDEBUG
 #endif
 #define DIRECTINPUT_VERSION 0x0800
+#include "../src/e3_demo.h"
+#include "../src/game.h"
 #include "../src/skip_intro.h"
 #include "../src/unlock_resolution.h"
 #include <dinput.h>
@@ -14,22 +16,35 @@
 #include <limits>
 #include <vector>
 
+using coi::E3Demo;
+
 static void testConfig() {
     wchar_t file[MAX_PATH];
     const DWORD n = GetFullPathNameW(L"build\\test.ini", MAX_PATH, file, nullptr);
     assert(n && n < MAX_PATH);
-    const wchar_t* values[] = {L"1", L"0", L"invalid", L"2", nullptr};
+    const wchar_t* values[] = {L"1", L"0", L"invalid", L"2", L"3", L"-1", nullptr};
     for (const auto value : values) {
         const bool enabled = value && value[0] == L'1';
         assert(WritePrivateProfileStringW(L"Fix", L"SkipIntro", value, file));
         assert(WritePrivateProfileStringW(L"Fix", L"UnlockResolution", L"0", file));
+        assert(WritePrivateProfileStringW(L"Fix", L"E3Demo", L"0", file));
         assert(coi::skipIntroEnabled(file) == enabled);
         assert(!coi::unlockResolutionEnabled(file));
+        assert(coi::e3DemoMode(file) == E3Demo::Off);
 
         assert(WritePrivateProfileStringW(L"Fix", L"SkipIntro", L"0", file));
         assert(WritePrivateProfileStringW(L"Fix", L"UnlockResolution", value, file));
         assert(coi::unlockResolutionEnabled(file) == enabled);
         assert(!coi::skipIntroEnabled(file));
+        assert(coi::e3DemoMode(file) == E3Demo::Off);
+
+        assert(WritePrivateProfileStringW(L"Fix", L"UnlockResolution", L"0", file));
+        assert(WritePrivateProfileStringW(L"Fix", L"E3Demo", value, file));
+        const auto demo = enabled ? E3Demo::Castle :
+            (value && value[0] == L'2' ? E3Demo::Toyland : E3Demo::Off);
+        assert(coi::e3DemoMode(file) == demo);
+        assert(!coi::skipIntroEnabled(file));
+        assert(!coi::unlockResolutionEnabled(file));
     }
     std::puts("PASS independent fix.ini options, disabled, invalid and missing values");
 }
@@ -99,6 +114,137 @@ static void testConflict(HANDLE mapping) {
     std::puts("PASS conflict at last edit leaves all sites untouched");
 }
 
+static void testPauseMenu(const BYTE* image) {
+    // Exercise the copy call as the XML parser would, without a trailing NUL.
+    DWORD relative;
+    std::memcpy(&relative, image + 0x2913CB, sizeof(relative));
+    using Copy = void* (__cdecl*)(char*, const void*, size_t);
+    const auto copy = reinterpret_cast<Copy>(reinterpret_cast<DWORD>(image + 0x2913CF) + relative);
+    constexpr char original[] =
+        "<Entity Name=\"E3PauseMenuScene\">"
+        "<Entity Name=\"1_PauseMenu_ResumeGame_E3_ignore\"></Entity>"
+        "<Entity Name=\"6_PauseMenu_ExitToMainMenu_E3_ignore\">"
+        "<Property Name=\"ScreenLayer\" Control=\"int\" Value=\"1\" />"
+        "              <Property Name=\"PressedMsgString\" Control=\"HashString\" String=\"exittomainmenu\" />\r\n              "
+        "<Property Name=\"ScreenLayer\" Control=\"int\" Value=\"1\" />"
+        "</Entity></Entity>"
+        "<Entity Name=\"Other_ignore\"><Property Name=\"ScreenLayer\" Control=\"int\" Value=\"1\" /></Entity>";
+    constexpr char fixed[] =
+        "<Entity Name=\"E3PauseMenuScene\">"
+        "<Entity Name=\"1_PauseMenu_ResumeGame_E3\"       ></Entity>"
+        "<Entity Name=\"2_PauseMenu_ExitToMainMenu_E3\"       >"
+        "<Property Name=\"ScreenLayer\" Control=\"int\" Value=\"4\" />"
+        "<Property Name=\"PressedMsgString\" Control=\"HashString\" String=\"loadscene=169804a4244b4ded9ebb6b5ab67b2876\" />  "
+        "<Property Name=\"ScreenLayer\" Control=\"int\" Value=\"4\" />"
+        "</Entity></Entity>"
+        "<Entity Name=\"Other_ignore\"><Property Name=\"ScreenLayer\" Control=\"int\" Value=\"1\" /></Entity>";
+    static_assert(sizeof(original) == sizeof(fixed));
+    char output[sizeof(original)];
+    constexpr auto size = sizeof(original) - 1;
+    output[size] = '!';
+    assert(copy(output, original, size) == output);
+    assert(std::memcmp(output, fixed, size) == 0 && output[size] == '!');
+    // An incomplete menu or the same button names under a different parent
+    // must pass through the parser unchanged.
+    const auto truncated = std::strstr(original, "</Entity></Entity>") - original;
+    copy(output, original, truncated);
+    assert(std::memcmp(output, original, truncated) == 0);
+    char other[sizeof(original)];
+    std::memcpy(other, original, sizeof(original));
+    std::memcpy(std::strstr(other, "E3PauseMenuScene"), "PC", 2);
+    copy(output, other, size);
+    assert(std::memcmp(output, other, size) == 0);
+    // A compacted XML document has no space for the longer scene command.
+    // Reject the entire change, including button names and render layers.
+    std::memcpy(other, original, sizeof(original));
+    auto* action = std::strstr(other, "<Property Name=\"PressedMsgString\"");
+    std::memmove(action - 14, action, sizeof(other) - (action - other));
+    copy(output, other, size - 14);
+    assert(std::memcmp(output, other, size - 14) == 0);
+}
+
+static void testE3Demo(HANDLE mapping, E3Demo demo, DWORD conflict = 0) {
+    auto* image = static_cast<BYTE*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+    assert(image);
+    constexpr char args[] = "\"C:\\Castle of Illusion\\COI.exe\" --render.framelimit=false --metagame.e3demo=false";
+    constexpr DWORD start = 0x1000, end = 0x292000;
+
+    if (conflict) {
+        DWORD previous, unused;
+        assert(VirtualProtect(image + conflict, 1, PAGE_READWRITE, &previous));
+        image[conflict] ^= 1;
+        assert(VirtualProtect(image + conflict, 1, previous, &unused));
+    }
+    std::vector<BYTE> expected(image + start, image + end);
+    assert(!coi::isE3Demo(image));
+    if (conflict || demo == E3Demo::Off) {
+        assert(!coi::applyE3Demo(image, args, demo));
+    } else {
+        assert(coi::applyUnlockResolution(image));
+        assert(coi::applyE3Demo(image, args, demo));
+        const char* commandLine;
+        std::memcpy(&commandLine, image + 0x1637, sizeof(commandLine));
+        assert(!coi::applyE3Demo(image, "COI.exe", demo));
+        assert(std::strcmp(commandLine,
+            "\"C:\\Castle of Illusion\\COI.exe\" --metagame.e3demo=true"
+            " --render.framelimit=false --metagame.e3demo=false") == 0);
+        BYTE* call = expected.data() + (0x1636 - start);
+        call[0] = 0xB8;
+        std::memcpy(call + 1, &commandLine, sizeof(commandLine));
+        call[5] = 0x90;
+        // Check the actual scene strings selected by the E3 resolver, and
+        // require the Castle mode to leave the original instructions intact.
+        const DWORD base = coi::gameHeaders(image)->OptionalHeader.ImageBase;
+        const bool toy = demo == E3Demo::Toyland;
+        auto checkScene = [&](DWORD rva, const char* castle, const char* toyland) {
+            assert(image[rva] == 0x68);
+            DWORD address;
+            std::memcpy(&address, image + rva + 1, sizeof(address));
+            const DWORD offset = address - base;
+            assert(offset <= coi::gameHeaders(image)->OptionalHeader.SizeOfImage - 33);
+            assert(std::memcmp(image + offset, toy ? toyland : castle, 33) == 0);
+            if (toy)
+                std::memcpy(expected.data() + (rva + 1 - start), &address, sizeof(address));
+        };
+        checkScene(0x13AE05, "54ce9816d38742a438024627c286a523", "433ca1f191417464e9fbb5a2d69d1faf");
+        checkScene(0x13AE0D, "9222819be8ce39e44ac561fcd82a3ff7", "2be8315e70dbdd54393d10a041d7b44b");
+        checkScene(0x13AE2C, "fa14b15f69c74daf8d3ed7a90f7f6380", "9e651f1c0b34f5b4e8d015b7b75512fe");
+        const DWORD resetAnim = base + 0x2DF9F4, pauseMenu = base + 0x2DFAD8;
+        std::memcpy(expected.data() + (0xAA71C - start), &resetAnim, sizeof(resetAnim));
+        std::memcpy(expected.data() + (0x133014 - start), &pauseMenu, sizeof(pauseMenu));
+        std::memcpy(expected.data() + (0x133551 - start), &pauseMenu, sizeof(pauseMenu));
+        std::memcpy(expected.data() + (0x2913CB - start), image + 0x2913CB, sizeof(DWORD));
+        testPauseMenu(image);
+        // The door countdown checks the per-transition Coming Soon flag.
+        const BYTE doorCheck[] = {0x80, 0xBE, 0xAA, 0, 0, 0, 0};
+        std::memcpy(expected.data() + (0x13B44A - start), doorCheck, sizeof(doorCheck));
+        const BYTE patch[] = {
+            0xC7, 0x41, 0x180 - 0x13C, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xC6, 0x46, 0x3C, 3
+        };
+        std::memcpy(expected.data() + (0x13C951 - start), patch, sizeof(patch));
+        // State 3 dispatches directly to the update epilogue.
+        assert(image[0x13D3E0 + 3] == 15);
+        // The game will set its own flag only after parsing the command line.
+        assert(!coi::isE3Demo(image));
+        DWORD previous;
+        assert(VirtualProtect(image + 0x64A058, 1, PAGE_READWRITE, &previous));
+        image[0x64A058] = 1;
+        assert(coi::isE3Demo(image));
+    }
+    assert(std::memcmp(image + start, expected.data(), expected.size()) == 0);
+    MEMORY_BASIC_INFORMATION info{};
+    assert(VirtualQuery(image + 0x1636, &info, sizeof(info)) && info.Protect == PAGE_EXECUTE_READ);
+    assert(VirtualQuery(image + 0x13AE05, &info, sizeof(info)) && info.Protect == PAGE_EXECUTE_READ);
+    assert(VirtualQuery(image + 0x13C951, &info, sizeof(info)) && info.Protect == PAGE_EXECUTE_READ);
+    assert(VirtualQuery(image + 0x2913CA, &info, sizeof(info)) && info.Protect == PAGE_EXECUTE_READ);
+    assert(UnmapViewOfFile(image));
+    if (conflict)
+        std::printf("PASS E3 demo conflict at 0x%lX leaves code untouched\n", conflict);
+    else
+        std::printf("PASS E3Demo=%d launch, scene routing, pause menu and code protection\n", static_cast<int>(demo));
+}
+
 static void testResolution(HANDLE mapping) {
     auto* image = static_cast<BYTE*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
     assert(image);
@@ -149,6 +295,23 @@ int wmain(int argc, wchar_t** argv) {
     for (int slot = -1; slot < 4; ++slot)
         testImage(mapping, slot);
     testConflict(mapping);
+    testE3Demo(mapping, E3Demo::Off);
+    testE3Demo(mapping, E3Demo::Castle);
+    testE3Demo(mapping, E3Demo::Toyland);
+    testE3Demo(mapping, E3Demo::Castle, 0xAA71C);    // demo input handler
+    testE3Demo(mapping, E3Demo::Toyland, 0x133014); // pause input
+    testE3Demo(mapping, E3Demo::Castle, 0x133551);  // pause Back action
+    testE3Demo(mapping, E3Demo::Toyland, 0x2913CB); // XML copy call
+    testE3Demo(mapping, E3Demo::Toyland, 0x13AE05); // Act 1 push opcode
+    testE3Demo(mapping, E3Demo::Toyland, 0x13AE0E); // Act 2 comparison
+    testE3Demo(mapping, E3Demo::Toyland, 0x13AE30); // boss address
+    testE3Demo(mapping, E3Demo::Castle, 0x1638);   // GetCommandLineA import address
+    testE3Demo(mapping, E3Demo::Castle, 0x163E);   // parser call
+    testE3Demo(mapping, E3Demo::Castle, 0x13B44C); // relocated E3 flag
+    testE3Demo(mapping, E3Demo::Castle, 0x13B451); // branch around the door countdown
+    testE3Demo(mapping, E3Demo::Castle, 0x13B455); // timer field displacement
+    testE3Demo(mapping, E3Demo::Castle, 0x13C94D); // ECX base displacement
+    testE3Demo(mapping, E3Demo::Toyland, 0x13C95B); // last byte of the replaced store
     testResolution(mapping);
     testResolutionConflict(mapping, 0x2DEC98);
     testResolutionConflict(mapping, 0x2DECA0);
