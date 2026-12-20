@@ -1,0 +1,66 @@
+#include "skip_intro.h"
+
+#include <xinput.h>
+#include <cwchar>
+
+namespace {
+using CreateInput = HRESULT (WINAPI*)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
+
+int firstGamepad() {
+    // Use the same XInput library as COI, without loading another version.
+    const HMODULE xinput = GetModuleHandleW(L"xinput1_3.dll");
+    if (!xinput)
+        return -1;
+    const auto getState = reinterpret_cast<decltype(&XInputGetState)>(
+        GetProcAddress(xinput, "XInputGetState"));
+    if (getState) {
+        XINPUT_STATE state{};
+        for (int slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
+            if (getState(slot, &state) == ERROR_SUCCESS)
+                return slot;
+        }
+    }
+    return -1;
+}
+
+void loadFix() {
+    wchar_t path[MAX_PATH];
+    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        return;
+    wchar_t* name = std::wcsrchr(path, L'\\');
+    if (!name || _wcsicmp(name + 1, L"COI.exe") != 0)
+        return;
+    wcscpy_s(name + 1, MAX_PATH - (name + 1 - path), L"fix.ini");
+    if (coi::skipIntroEnabled(path)) {
+        auto* image = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+        if (!coi::applySkipIntro(image, firstGamepad()))
+            OutputDebugStringW(L"COI-Fix: SkipIntro could not be applied to this executable.\n");
+    }
+}
+
+CreateInput initialize() {
+    // Use an absolute path so the loader cannot resolve the proxy itself.
+    wchar_t path[MAX_PATH];
+    const UINT length = GetSystemDirectoryW(path, MAX_PATH);
+    if (!length || length + ARRAYSIZE(L"\\dinput8.dll") > MAX_PATH)
+        return nullptr;
+    wcscat_s(path, L"\\dinput8.dll");
+    const HMODULE systemInput = LoadLibraryW(path);
+    if (!systemInput)
+        return nullptr;
+    const auto create = reinterpret_cast<CreateInput>(
+        GetProcAddress(systemInput, "DirectInput8Create"));
+    if (create)
+        loadFix();
+    return create;
+}
+} // namespace
+
+// The game imports just this function and calls it before opening the
+// front end. Initialize once here, outside the DLL loader lock.
+extern "C" HRESULT WINAPI DirectInput8Create(HINSTANCE instance, DWORD version,
+                                            REFIID iid, LPVOID* out, LPUNKNOWN outer) {
+    static const CreateInput create = initialize();
+    return create ? create(instance, version, iid, out, outer) : E_FAIL;
+}

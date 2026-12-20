@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{99FEC0C8-A881-49D1-A60A-AA5BBB90A8D6}</UniqueIdentifier>
+      <Extensions>cpp;c;def</Extensions>
+    </Filter>
+    <Filter Include="Header Files">
+      <UniqueIdentifier>{17C47C2F-DA64-41B7-8B97-2F32721EB46C}</UniqueIdentifier>
+      <Extensions>h;hpp</Extensions>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="src\dinput8.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\skip_intro.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClInclude Include="src\skip_intro.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <None Include="src\dinput8.def">
+      <Filter>Source Files</Filter>
+    </None>
+    <CopyFileToFolders Include="fix.ini" />
+    <None Include="README.md" />
+    <None Include="build.cmd" />
+  </ItemGroup>
+</Project>
