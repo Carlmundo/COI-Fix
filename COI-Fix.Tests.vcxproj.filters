@@ -10,6 +10,9 @@
     <ClCompile Include="src\e3_demo.cpp">
       <Filter>Mod Sources</Filter>
     </ClCompile>
+    <ClCompile Include="src\no_clip.cpp">
+      <Filter>Mod Sources</Filter>
+    </ClCompile>
     <ClCompile Include="src\skip_intro.cpp">
       <Filter>Mod Sources</Filter>
     </ClCompile>
@@ -20,6 +23,9 @@
       <Filter>Mod Sources</Filter>
     </ClInclude>
     <ClInclude Include="src\game.h">
+      <Filter>Mod Sources</Filter>
+    </ClInclude>
+    <ClInclude Include="src\no_clip.h">
       <Filter>Mod Sources</Filter>
     </ClInclude>
     <ClInclude Include="src\patch.h">

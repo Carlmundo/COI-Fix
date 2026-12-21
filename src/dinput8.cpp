@@ -1,4 +1,5 @@
 #include "e3_demo.h"
+#include "no_clip.h"
 #include "skip_intro.h"
 #include "unlock_resolution.h"
 
@@ -54,6 +55,8 @@ CreateInput initialize() {
             !coi::applySkipIntro(image, firstGamepad())) {
             OutputDebugStringW(L"COI-Fix: SkipIntro could not be applied to this executable.\n");
         }
+        if (coi::noClipEnabled(path) && !coi::applyNoClip(image))
+            OutputDebugStringW(L"COI-Fix: NoClip could not be applied to this executable.\n");
     }
     return create;
 }

@@ -5,11 +5,13 @@
 #define DIRECTINPUT_VERSION 0x0800
 #include "../src/e3_demo.h"
 #include "../src/game.h"
+#include "../src/no_clip.h"
 #include "../src/skip_intro.h"
 #include "../src/unlock_resolution.h"
 #include <dinput.h>
 
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -28,6 +30,7 @@ static void testConfig() {
         assert(WritePrivateProfileStringW(L"Fix", L"SkipIntro", value, file));
         assert(WritePrivateProfileStringW(L"Fix", L"UnlockResolution", L"0", file));
         assert(WritePrivateProfileStringW(L"Fix", L"E3Demo", L"0", file));
+        assert(WritePrivateProfileStringW(L"Fix", L"NoClip", L"0", file));
         assert(coi::skipIntroEnabled(file) == enabled);
         assert(!coi::unlockResolutionEnabled(file));
         assert(coi::e3DemoMode(file) == E3Demo::Off);
@@ -42,6 +45,13 @@ static void testConfig() {
         assert(WritePrivateProfileStringW(L"Fix", L"E3Demo", value, file));
         const auto demo = enabled ? E3Demo::Castle :
             (value && value[0] == L'2' ? E3Demo::Toyland : E3Demo::Off);
+        assert(coi::e3DemoMode(file) == demo);
+        assert(!coi::noClipEnabled(file));
+        assert(!coi::skipIntroEnabled(file));
+        assert(!coi::unlockResolutionEnabled(file));
+
+        assert(WritePrivateProfileStringW(L"Fix", L"NoClip", value, file));
+        assert(coi::noClipEnabled(file) == enabled);
         assert(coi::e3DemoMode(file) == demo);
         assert(!coi::skipIntroEnabled(file));
         assert(!coi::unlockResolutionEnabled(file));
@@ -245,6 +255,132 @@ static void testE3Demo(HANDLE mapping, E3Demo demo, DWORD conflict = 0) {
         std::printf("PASS E3Demo=%d launch, scene routing, pause menu and code protection\n", static_cast<int>(demo));
 }
 
+// Exercise the replacement call with the same register/stack layout as
+// PlayerComponent::Update, using two synthetic rigid bodies and a state stub.
+static void __fastcall normalUpdate(BYTE* state, void*, float dt, BYTE* input) {
+    assert(dt == 0.016f && input == state + 0x40);
+    ++*state;
+}
+
+static void testFlight(BYTE* image) {
+    using Dispatch = void (__fastcall*)(BYTE*, BYTE*, float, BYTE*);
+    DWORD relative;
+    std::memcpy(&relative, image + 0x11B266, sizeof(relative));
+    const auto dispatch = reinterpret_cast<Dispatch>(reinterpret_cast<DWORD>(image + 0x11B26A) + relative);
+    auto put = [](BYTE* base, size_t offset, auto value) {
+        std::memcpy(base + offset, &value, sizeof(value));
+    };
+    BYTE player[0xC8]{}, vtable[0x74]{}, handle[12]{}, controller[0x40]{};
+    BYTE physics[8]{}, wrappers[2][4]{}, bodies[2][0x150]{};
+    BYTE manager[0x61]{}, samples[0x20]{}, packet[0x164]{}, renderer[0x374]{};
+    DWORD old;
+    assert(VirtualProtect(image + 0x362000, 4096, PAGE_READWRITE, &old));
+    put(image, 0x362694, manager);
+    put(image, 0x3625BC, renderer);
+    put(renderer, 0x368, 1.0f);
+    put(manager, 0x5C, samples);
+    put(samples, 0x18, packet);
+    put(samples, 0x1C, packet + sizeof(packet));
+    put(vtable, 0x70, &normalUpdate);
+    put(player, 0xC4, handle);
+    put(handle, 8, controller);
+    put(controller, 0x3C, physics);
+    for (int i = 0; i < 2; ++i) {
+        put(physics, 4 * i, wrappers[i]);
+        put(wrappers[i], 0, bodies[i]);
+    }
+    bodies[0][0xD8] = 8;
+    bodies[1][0xD8] = 4; // already ignores contacts
+    auto tick = [&](bool f3, float x = 0, float y = 0, bool jump = false) {
+        packet[0x54 + VK_F3] = f3 ? 0x80 : 0;
+        put(player, 0x50, x);
+        put(player, 0x54, y);
+        player[0x59] = jump;
+        const BYTE calls = player[0];
+        dispatch(player, vtable, 0.016f, player + 0x40);
+        return player[0] != calls;
+    };
+    auto checkSpeed = [&](float x, float y, float z) {
+        for (const auto& body : bodies) {
+            float v[4];
+            std::memcpy(v, body + 0x140, sizeof(v));
+            assert(std::abs(v[0] - x) < 0.001f && std::abs(v[1] - y) < 0.001f &&
+                   std::abs(v[2] - z) < 0.001f && v[3] == 0);
+        }
+    };
+    assert(tick(false, 1)); // starts in normal movement
+    assert(bodies[0][0xD8] == 8);
+    assert(!tick(true, 1));
+    assert(bodies[0][0xD8] == 12 && bodies[1][0xD8] == 4);
+    checkSpeed(6, 0, 0);
+    assert(!tick(true, 1, -1)); // held F3 never repeats
+    checkSpeed(4.24264f, -4.24264f, 0);
+    assert(!tick(false, 0, 1, true));
+    checkSpeed(0, 0, 6);
+    put(renderer, 0x368, 0.0f);
+    put(renderer, 0x370, -1.0f);
+    assert(!tick(false, 0, -1, true));
+    checkSpeed(-6, 0, 0);
+    assert(!tick(false, 0.1f));
+    checkSpeed(0, 0, 0);
+    assert(!tick(false, 0, 1));
+    checkSpeed(0, 6, 0);
+    bodies[0][0xD8] |= 16;
+    assert(tick(true) && tick(true));
+    checkSpeed(0, 0, 0);
+    assert(bodies[0][0xD8] == 24 && bodies[1][0xD8] == 4);
+    assert(tick(false) && !tick(true));
+    player[0xAC] = 15; // cutscene takes back control
+    assert(tick(false) && tick(true));
+    assert(bodies[0][0xD8] == 24);
+    player[0xAC] = 0;
+    assert(tick(true) && tick(false));
+    assert(!tick(true, 1));
+    BYTE replacement[0x150]{};
+    put(replacement, 0x140, 2.0f);
+    put(wrappers[1], 0, replacement);
+    assert(tick(false)); // controller rebuilt, leave the new body alone
+    float speed;
+    std::memcpy(&speed, replacement + 0x140, sizeof(speed));
+    assert(speed == 2.0f && replacement[0xD8] == 0 && bodies[0][0xD8] == 24);
+    put(physics, 4, 0u);
+    put(bodies[0], 0x140, 2.0f);
+    assert(tick(true)); // no partial changes on a missing body
+    std::memcpy(&speed, bodies[0] + 0x140, sizeof(speed));
+    assert(speed == 2.0f && bodies[0][0xD8] == 24);
+}
+
+static void testNoClip(HANDLE mapping, DWORD conflict = 0) {
+    auto* image = static_cast<BYTE*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+    assert(image);
+    constexpr DWORD page = 0x11B000;
+    if (conflict) {
+        DWORD old, unused;
+        assert(VirtualProtect(image + conflict, 1, PAGE_READWRITE, &old));
+        image[conflict] ^= 1;
+        assert(VirtualProtect(image + conflict, 1, old, &unused));
+    }
+    std::vector<BYTE> expected(image + page, image + page + 4096);
+    if (conflict) {
+        assert(!coi::applyNoClip(image));
+    } else {
+        assert(coi::applyE3Demo(image, "COI.exe", E3Demo::Toyland));
+        assert(coi::applyNoClip(image));
+        assert(!coi::applyNoClip(image));
+        expected[0x265] = 0xE8;
+        std::memcpy(expected.data() + 0x266, image + 0x11B266, 4);
+        testFlight(image);
+    }
+    assert(std::memcmp(image + page, expected.data(), expected.size()) == 0);
+    MEMORY_BASIC_INFORMATION info{};
+    assert(VirtualQuery(image + page, &info, sizeof(info)) && info.Protect == PAGE_EXECUTE_READ);
+    assert(UnmapViewOfFile(image));
+    if (conflict)
+        std::printf("PASS NoClip conflict at 0x%lX leaves code untouched\n", conflict);
+    else
+        std::puts("PASS NoClip F3 toggle, camera-relative flight, collision restoration and E3 compatibility");
+}
+
 static void testResolution(HANDLE mapping) {
     auto* image = static_cast<BYTE*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
     assert(image);
@@ -315,6 +451,10 @@ int wmain(int argc, wchar_t** argv) {
     testResolution(mapping);
     testResolutionConflict(mapping, 0x2DEC98);
     testResolutionConflict(mapping, 0x2DECA0);
+    testNoClip(mapping, 0x11B0DD);
+    testNoClip(mapping, 0x11B25E);
+    testNoClip(mapping, 0x11B269);
+    testNoClip(mapping);
     CloseHandle(mapping);
     CloseHandle(file);
 }

@@ -54,10 +54,12 @@
   <ItemGroup>
     <ClCompile Include="tests\test.cpp" />
     <ClCompile Include="src\e3_demo.cpp" />
+    <ClCompile Include="src\no_clip.cpp" />
     <ClCompile Include="src\skip_intro.cpp" />
     <ClCompile Include="src\unlock_resolution.cpp" />
     <ClInclude Include="src\e3_demo.h" />
     <ClInclude Include="src\game.h" />
+    <ClInclude Include="src\no_clip.h" />
     <ClInclude Include="src\patch.h" />
     <ClInclude Include="src\skip_intro.h" />
     <ClInclude Include="src\unlock_resolution.h" />
